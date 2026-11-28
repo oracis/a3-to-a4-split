@@ -142,6 +142,10 @@ skill/a3-to-a4-split/   打包成 Agent Skill 的版本（含 11 条踩坑记录
 
 `skill/a3-to-a4-split/references/pitfalls.md` 里记了 11 条，包括：中文底纹导致的文字重影、SMask 透明蒙版在预览器里的灰边、按中线切字、先裁剪后平移会丢掉左边框、非零 MediaBox 原点导致打印缩放、Word/ps1 脚本的 BOM 与编码问题等。
 
+## 开发 / clone 后
+
+新 clone 跑一次 `python scripts/install_hooks.py`，会配好 Git hooks：`pre-commit` 守住脚本必须入库（忽略 `work_cmp/` 实验目录），`post-commit` 在提交后自动推送当前分支；验收用 `python scripts/install_hooks.py --check`。`core.hooksPath` 是本地配置、不随 push 走，每个 clone 都要跑一次。临时只提交不推用 `AI_SKIP_AUTOPUSH=1 git commit ...`。
+
 ## License
 
 MIT

@@ -5,10 +5,6 @@
 #   1. 仓库内 .py/.sh/.ps1 未被 git 跟踪 → 本地能跑、换机就没了
 #   2. tmp/ 下出现上述脚本 → 临时目录被忽略，等于没入库
 #
-# 豁免 work_cmp/：它在 .gitignore 里，是「按中线 vs 按边框切」的对比实验
-# 产物目录，里面的 split_center.py / _export.ps1 是 11-13 的临时实验脚本，
-# 属一次性调试留痕、不入库；不豁免会让每次提交假红。
-#
 # 启用（每个 clone 一次）：python scripts/install_hooks.py
 # 临时跳过（不推荐）：git commit --no-verify
 set -e
@@ -34,7 +30,7 @@ from pathlib import Path
 ROOT = Path.cwd()
 TMP = ROOT / "tmp"
 EXTS = {".py", ".sh", ".ps1"}
-SKIP = {"__pycache__", ".git", "node_modules", ".workbuddy", "work_cmp"}
+SKIP = {"__pycache__", ".git", "node_modules", ".workbuddy"}
 
 
 def fail(msg):

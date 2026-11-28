@@ -11,6 +11,8 @@ web/vendor/
 
 # 调试中间产物（渲染出的试卷页面属于原卷内容，不入库）
 work_cmp/
+work_cmp/*.py
+work_cmp/*.sh
 .wbapp_*.genie
 
 # 页面检查截图

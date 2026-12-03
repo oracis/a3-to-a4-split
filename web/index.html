@@ -159,6 +159,69 @@
   }
   .sheet .foot{font-size:11.5px;color:#98a2b3;margin:14px 0 0;line-height:1.75;}
 
+  /* ---------- 直接打印：预览层（仅屏幕显示，打印时隐藏） ---------- */
+  #printArea{display:none;}
+  #pvMask{
+    position:fixed;inset:0;z-index:60;display:none;
+    background:rgba(15,23,42,.62);backdrop-filter:blur(2px);
+    overflow:auto;padding:26px 14px 40px;
+  }
+  #pvMask.open{display:block;}
+  .pv-box{
+    max-width:760px;margin:0 auto;background:#fff;border-radius:14px;
+    box-shadow:0 24px 60px rgba(2,6,23,.35);overflow:hidden;
+  }
+  .pv-head{
+    position:sticky;top:0;display:flex;align-items:center;gap:10px;
+    padding:14px 18px;background:#fff;border-bottom:1px solid var(--line);z-index:1;
+  }
+  .pv-head b{font-size:15.5px;color:var(--ink);white-space:nowrap;}
+  .pv-head #pvCount{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .pv-head .sp{flex:1;}
+  .pv-head button{cursor:pointer;border-radius:9px;padding:9px 16px;font-size:14px;white-space:nowrap;flex-shrink:0;}
+  .pv-zoom{display:flex;align-items:center;gap:7px;margin-right:6px;}
+  .pv-zoom button{
+    width:32px;height:32px;padding:0;font-size:16px;line-height:1;
+    background:#fff;color:var(--ink);border:1px solid var(--line);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .pv-zoom button:hover{border-color:#94a3b8;}
+  .pv-zoom .zv{
+    min-width:48px;text-align:center;font-size:14px;font-weight:600;color:var(--ink);
+    font-variant-numeric:tabular-nums;
+  }
+  .pv-zoom .zr{
+    width:auto;height:32px;padding:0 10px;font-size:12.5px;
+    background:#fff;color:#64748b;border:1px solid var(--line);
+  }
+  .pv-go{background:#1d4ed8;color:#fff;border:none;font-weight:600;}
+  .pv-go:hover{background:#1a44c2;}
+  .pv-go[disabled]{opacity:.55;cursor:default;}
+  .pv-no{background:#fff;color:var(--ink-3);border:1px solid var(--line);}
+  .pv-pages{padding:18px;}
+  .pv-page{margin:0 0 18px;}
+  .pv-page:last-child{margin-bottom:2px;}
+  .pv-page .tag{
+    font-size:12.5px;color:#64748b;margin:0 0 7px 2px;
+  }
+  .pv-page .paper{
+    border:1px solid var(--line);border-radius:6px;overflow:hidden;
+    box-shadow:0 2px 10px rgba(15,23,42,.08);background:#fff;line-height:0;
+  }
+  .pv-page .paper img{width:100%;height:auto;display:block;}
+  .pv-hint{font-size:12px;color:#98a2b3;text-align:center;margin:2px 0 14px;}
+
+  @media print{
+    body > *:not(#printArea){display:none !important;}
+    #printArea{display:block;}
+    #printArea img{
+      display:block;width:calc(100% * var(--pz,1));height:auto;margin:0 auto;
+      page-break-after:always;break-after:page;
+    }
+    #printArea img:last-child{page-break-after:auto;break-after:auto;}
+    @page{margin:0;}
+  }
+
   @media (max-width:640px){
     .wrap{padding:20px 14px 48px;}
     h1{font-size:21px;}
@@ -191,6 +254,7 @@
   <div class="opts">
     <label class="opt"><input type="checkbox" id="optMarks" checked>清除页边的黑色裁切块</label>
     <label class="opt"><input type="checkbox" id="optStrip" checked>裁掉左侧「姓名/学号」竖条</label>
+    <label class="opt"><input type="checkbox" id="optFooter" checked>页脚加页码（X / Y，便于核对双面配对）</label>
   </div>
   <div class="hint" id="optHint"></div>
 </div>
@@ -251,7 +315,7 @@
   var $ = function (id) { return document.getElementById(id); };
   var drop = $('drop'), fileInput = $('file');
   var pagesHost = $('pagesHost'), outHost = $('outHost'), goBtn = $('goBtn');
-  var optPanel = $('optPanel'), optMarks = $('optMarks'), optStrip = $('optStrip'), optHint = $('optHint');
+  var optPanel = $('optPanel'), optMarks = $('optMarks'), optStrip = $('optStrip'), optFooter = $('optFooter'), optHint = $('optHint');
   var warnHost = $('warnHost');
 
   /* pdf-lib 压缩后 202KB，只有真正要分析/切分时才用得上，首屏不下载它。
@@ -500,11 +564,48 @@
     analysis = await sp.analyze(srcBytes, opts);
     overrides = {};
     optPanel.classList.remove('hidden');
-    showWarns(analysis.warnings);
     indexHint();
-    await renderPages();
+    await renderPages(sp);
+    // 警告放在渲染后：墨迹兜底可能在渲染阶段改写切口方式
+    showWarns(uiWarnTexts());
     goBtn.textContent = '切成 ' + (analysis.pageCount * 2) + ' 页 A4';
     goBtn.classList.remove('hidden');
+  }
+
+  /* 无栏边框页的警告文案（渲染后基于最新切口状态构建） */
+  function uiWarnTexts() {
+    var list = [];
+    analysis.pages.forEach(function (p, i) {
+      var n = i + 1;
+      if (p.boundaryMethod === 'midline') {
+        list.push('第 ' + n + ' 页未识别到两栏内容，按页面中线切分——请拖动滑块核对切口');
+      } else if (p.boundaryMethod === 'content-gap' || p.boundaryMethod === 'ink') {
+        list.push('第 ' + n + ' 页没有栏边框，切口按' + (p.boundaryMethod === 'ink' ? '渲染墨迹' : '内容坐标') +
+          '定位到 x=' + p.boundary.toFixed(1) + '，请核对切口两侧内容');
+      }
+      if (p.width < p.height * 1.25) {
+        list.push('第 ' + n + ' 页宽高比 ' + (p.width / p.height).toFixed(2) +
+          '，不像 A3 横向双拼，拆开后可能是两张窄页');
+      }
+    });
+    return list.filter(function (v, i) { return list.indexOf(v) === i; });
+  }
+
+  /* 从渲染好的画布读每列墨迹像素数（扫描件 / 无边框页的兜底依据） */
+  function inkCountsFromCanvas(canvas) {
+    var ctx = canvas.getContext('2d');
+    var w = canvas.width, h = canvas.height;
+    var data = ctx.getImageData(0, 0, w, h).data;
+    var counts = new Array(w);
+    for (var x = 0; x < w; x++) counts[x] = 0;
+    for (var y = 0; y < h; y++) {
+      var row = y * w * 4;
+      for (var x2 = 0; x2 < w; x2++) {
+        var o = row + x2 * 4;
+        if (data[o] < 235 || data[o + 1] < 235 || data[o + 2] < 235) counts[x2]++;
+      }
+    }
+    return counts;
   }
 
   function indexHint() {
@@ -526,7 +627,8 @@
     await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
   }
 
-  async function renderPages() {
+  async function renderPages(sp) {
+    if (!sp) sp = await ensureSplitter();
     pagesHost.innerHTML = '';
     var targetW = Math.min(pagesHost.clientWidth || 800, 780) - 2;
 
@@ -570,7 +672,34 @@
       nudge.appendChild(range); nudge.appendChild(val); nudge.appendChild(reset);
       card.appendChild(nudge);
 
+      var methodHint = document.createElement('div');
+      methodHint.className = 'hint';
+      card.appendChild(methodHint);
+
       pagesHost.appendChild(card);
+      await renderPageToCanvas(pdfDoc, i + 1, canvas, targetW);
+
+      // 无栏边框页：用渲染出来的像素找空白谷，把切口修正过去
+      if (info.boundaryMethod && info.boundaryMethod !== 'frames') {
+        try {
+          var counts = inkCountsFromCanvas(canvas);
+          var valley = sp._internals.gutterFromInk(counts, info.mediaBox.x0, info.mediaBox.x1, 4);
+          if (valley != null && Math.abs(valley - info.boundary) > 0.5) {
+            info.boundary = valley;
+            info.boundaryMethod = 'ink';
+            range.min = String(valley - 30);
+            range.max = String(valley + 30);
+            range.value = String(valley);
+          }
+        } catch (e) { /* 墨迹兜底失败就沿用分析时的切口 */ }
+      }
+      if (info.boundaryMethod !== 'frames') {
+        methodHint.style.color = 'var(--warn)';
+        methodHint.textContent = '⚠ 这页没有栏边框：切口按' +
+          (info.boundaryMethod === 'ink' ? '渲染墨迹' : '内容坐标') +
+          '自动定到空白带 x=' + info.boundary.toFixed(1) +
+          '，请核对红线两侧内容是否完整，必要时拖滑块微调';
+      }
 
       (function (idx, info, thumbEl, lineEl, rangeEl, valEl, headEl) {
         function place(v) {
@@ -578,8 +707,7 @@
           lineEl.style.left = pct.toFixed(3) + '%';
           valEl.textContent = v.toFixed(1) + ' pt';
           headEl.querySelector('.cutval').textContent = v.toFixed(1);
-          if (Math.abs(v - info.boundary) < 0.26) delete overrides[idx];
-          else overrides[idx] = v;
+          overrides[idx] = v;
         }
         place(info.boundary);
         rangeEl.addEventListener('input', function () { place(parseFloat(rangeEl.value)); });
@@ -588,8 +716,6 @@
           place(info.boundary);
         });
       })(i, info, thumb, line, range, val, head);
-
-      await renderPageToCanvas(pdfDoc, i + 1, canvas, targetW);
     }
   }
 
@@ -609,7 +735,8 @@
       var opts = {
         boundary: overrides,
         keepMarks: !optMarks.checked,
-        keepStrip: !optStrip.checked
+        keepStrip: !optStrip.checked,
+        footer: optFooter.checked
       };
       var sp = await ensureSplitter();
       var res = await sp.splitPdf(srcBytes, opts);
@@ -645,6 +772,15 @@
     a.style.textDecoration = 'none';
     outHost.appendChild(a);
 
+    // 直接打印：不用先下载，点一下把切分结果送进打印对话框
+    var pb = document.createElement('button');
+    pb.type = 'button';
+    pb.className = 'btn';
+    pb.textContent = '直接打印';
+    pb.style.marginTop = '10px';
+    pb.addEventListener('click', function () { printOutput(res.bytes, pb); });
+    outHost.appendChild(pb);
+
     // 结果缩略图
     var strip = document.createElement('div');
     strip.className = 'out-strip';
@@ -676,8 +812,153 @@
     outHost.appendChild(det);
   }
 
+  /* ---------- 直接打印 ---------- */
+
+  var PRINT_SCALE = 4;          // 595pt × 4 ≈ 288dpi，打印文字足够清晰
+
+  function ensurePrintArea() {
+    var area = $('printArea');
+    if (!area) {
+      area = document.createElement('div');
+      area.id = 'printArea';
+      document.body.appendChild(area);
+    }
+    return area;
+  }
+
+  /* 打印预览层：每页大图 + 页码，确认后才真正打印 */
+  function ensurePreview() {
+    var mask = $('pvMask');
+    if (!mask) {
+      mask = document.createElement('div');
+      mask.id = 'pvMask';
+      mask.innerHTML =
+        '<div class="pv-box">' +
+          '<div class="pv-head">' +
+            '<b>打印预览</b><span style="font-size:12.5px;color:#98a2b3" id="pvCount"></span>' +
+            '<span class="sp"></span>' +
+            '<div class="pv-zoom" title="缩放会同时作用于预览和打印纸面">' +
+              '<button type="button" id="pvZo">−</button>' +
+              '<span class="zv" id="pvZv">100%</span>' +
+              '<button type="button" id="pvZi">＋</button>' +
+              '<button type="button" class="zr" id="pvZr">还原</button>' +
+            '</div>' +
+            '<button type="button" class="pv-no" id="pvCancel">取消</button>' +
+            '<button type="button" class="pv-go" id="pvGo">开始打印</button>' +
+          '</div>' +
+          '<div class="pv-pages"></div>' +
+        '</div>';
+      document.body.appendChild(mask);
+      mask.querySelector('#pvCancel').addEventListener('click', closePreview);
+    }
+    return mask;
+  }
+
+  function closePreview() {
+    var m = $('pvMask');
+    if (m) m.classList.remove('open');
+  }
+
+  var pvZoom = 100;              // 打印缩放百分比（50~120），预览与纸面同步
+
+  function applyPvZoom(mask, z) {
+    pvZoom = Math.max(50, Math.min(120, z));
+    // 同步到打印样式（#printArea img 用 --pz 计算宽度）
+    document.documentElement.style.setProperty('--pz', String(pvZoom / 100));
+    mask.querySelector('#pvZv').textContent = pvZoom + '%';
+    var imgs = mask.querySelectorAll('.pv-page .paper img');
+    for (var i = 0; i < imgs.length; i++) imgs[i].style.width = pvZoom + '%';
+    var go = mask.querySelector('#pvGo');
+    go.textContent = pvZoom === 100 ? '开始打印' : '开始打印（' + pvZoom + '%）';
+  }
+
+  function buildPreviewPages(pdf, area) {
+    var mask = ensurePreview();
+    var host = mask.querySelector('.pv-pages');
+    host.innerHTML = '';
+    mask.querySelector('#pvCount').textContent = '共 ' + pdf.numPages + ' 页（A4 纵向，每页对应切分后的一栏）';
+    // 双面打印指引：输出页序天然配对，(1,2)(3,4) 各为一张纸的正反面
+    var hint = document.createElement('div');
+    hint.className = 'pv-hint';
+    hint.textContent = '双面打印：相邻两页一正一反（1↔2、3↔4…），选「双面 · 沿长边翻转」';
+    host.appendChild(hint);
+    for (var i = 1; i <= pdf.numPages; i++) {
+      var img = area.querySelector('img:nth-child(' + i + ')');
+      if (!img) continue;
+      var face = (i % 2 === 1) ? '正面' : '反面';
+      var pg = document.createElement('div');
+      pg.className = 'pv-page';
+      pg.innerHTML = '<div class="tag">第 ' + i + ' / ' + pdf.numPages + ' 页 · 第 ' +
+        Math.ceil(i / 2) + ' 张纸 ' + face + '</div>' +
+        '<div class="paper"></div>';
+      var pvImg = document.createElement('img');
+      pvImg.src = img.src;
+      pg.querySelector('.paper').appendChild(pvImg);
+      host.appendChild(pg);
+    }
+    // 缩放控件（每次打开重置 100%）
+    var zo = mask.querySelector('#pvZo'), zi = mask.querySelector('#pvZi'), zr = mask.querySelector('#pvZr');
+    zo.onclick = function () { applyPvZoom(mask, pvZoom - 5); };
+    zi.onclick = function () { applyPvZoom(mask, pvZoom + 5); };
+    zr.onclick = function () { applyPvZoom(mask, 100); };
+    applyPvZoom(mask, 100);
+    mask.classList.add('open');
+    mask.querySelector('.pv-box').scrollTop = 0;
+  }
+
+  async function printOutput(bytes, btn) {
+    var old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '正在准备打印…';
+    try {
+      var pdf = await pdfjsLib.getDocument({ data: bytes.slice() }).promise;
+      var area = ensurePrintArea();
+      area.innerHTML = '';
+      for (var i = 1; i <= pdf.numPages; i++) {
+        var page = await pdf.getPage(i);
+        var vp = page.getViewport({ scale: PRINT_SCALE });
+        var cv = document.createElement('canvas');
+        cv.width = Math.floor(vp.width);
+        cv.height = Math.floor(vp.height);
+        await page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+        var img = document.createElement('img');
+        img.src = cv.toDataURL('image/jpeg', 0.92);
+        area.appendChild(img);
+      }
+      // 等图片解码完成，先给用户看预览，确认后再进打印对话框
+      await Promise.all(Array.prototype.map.call(area.querySelectorAll('img'), function (im) {
+        return im.decode ? im.decode().catch(function () {}) : Promise.resolve();
+      }));
+      var mask = ensurePreview();
+      buildPreviewPages(pdf, area);
+      var go = mask.querySelector('#pvGo');
+      go.disabled = false;
+      go.textContent = '开始打印';
+      go.onclick = function () {
+        go.disabled = true;
+        go.textContent = '正在打开打印对话框…';
+        // 打印后（对话框关闭即触发 afterprint）复位按钮并关预览
+        window.addEventListener('afterprint', function () {
+          go.disabled = false;
+          go.textContent = '开始打印';
+          closePreview();
+        }, { once: true });
+        window.print();        // 浏览器打印对话框：选打印机即打，无需先下载
+      };
+      // ESC 关预览
+      mask.onkeydown = function (e) { if (e.key === 'Escape') closePreview(); };
+      mask.tabIndex = -1;
+      mask.focus();
+    } catch (e) {
+      showErr('打印准备失败：' + (e && e.message ? e.message : e));
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
   /* ---------- 选项变化时重新分析（保留手动切口） ---------- */
-  [optMarks, optStrip].forEach(function (el) {
+  [optMarks, optStrip, optFooter].forEach(function (el) {
     el.addEventListener('change', async function () {
       if (!srcBytes || busy) return;
       busy = true;

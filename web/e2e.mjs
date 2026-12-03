@@ -183,6 +183,96 @@ try {
   }
   console.log('滑块调整到:', moved.now, '｜参数首行:', report && report.split('\n')[0]);
 
+  // 直接打印：stub 掉 window.print → 点「直接打印」→ 应先弹预览层（不直接打印）
+  await ev('window.__printed = 0; window.print = function () { window.__printed++; };');
+  await ev(`[...document.querySelectorAll('#outHost button')]
+    .find(b => b.textContent === '直接打印').click()`);
+  let pvRes = null;
+  for (let i = 0; i < 200; i++) {
+    pvRes = await ev(`({open: !!document.querySelector('#pvMask.open'),
+      pvImgs: document.querySelectorAll('#pvMask .pv-page img').length,
+      printed: window.__printed,
+      busy: [...document.querySelectorAll('#outHost button')]
+        .some(b => b.textContent === '正在准备打印…')})`);
+    if (pvRes.open && pvRes.pvImgs >= cards * 2 && !pvRes.busy) break;
+    await sleep(200);
+  }
+  console.log('打印预览层:', JSON.stringify(pvRes), '（应为 open=true, pvImgs=' + cards * 2 + ', printed=0）');
+
+  // 缩放：点两次 ＋ → 110%，CSS 变量 --pz 与预览图宽度应同步
+  await ev(`document.querySelector('#pvMask #pvZi').click(); true`);
+  await ev(`document.querySelector('#pvMask #pvZi').click(); true`);
+  await sleep(120);
+  const zoomRes = await ev(`(() => {
+    const img = document.querySelector('#pvMask .pv-page .paper img');
+    return { label: document.querySelector('#pvMask #pvZv').textContent,
+      pz: document.documentElement.style.getPropertyValue('--pz'),
+      imgW: img.style.width,
+      goText: document.querySelector('#pvMask #pvGo').textContent };
+  })()`);
+  console.log('缩放控件:', JSON.stringify(zoomRes), '（应为 110% / 1.1 / 110% / 含110%）');
+  if (process.env.E2E_PV_SHOT) {
+    await sleep(300);
+    await cdp.send('Page.captureScreenshot', { captureBeyondViewport: false }).then(async ({ data }) => {
+      const fs3 = await import('node:fs');
+      fs3.writeFileSync(process.env.E2E_PV_SHOT, Buffer.from(data, 'base64'));
+      console.log('预览截图(放大态):', process.env.E2E_PV_SHOT);
+    });
+  }
+  await ev(`document.querySelector('#pvMask #pvZr').click(); true`);   // 还原 100%，后续打印验证用原尺寸
+
+  // 预览里点「开始打印」→ 才真正触发 window.print
+  await ev(`document.querySelector('#pvMask #pvGo').click()`);
+  let printRes = null;
+  for (let i = 0; i < 100; i++) {
+    printRes = await ev(`({printed: window.__printed,
+      imgs: document.querySelectorAll('#printArea img').length})`);
+    if (printRes.printed > 0) break;
+    await sleep(200);
+  }
+  console.log('确认后打印:', JSON.stringify(printRes), '（应为 printed=1, imgs=' + cards * 2 + '）');
+
+  // 页脚页码 + 双面配对：报告含说明、预览标签有 正面/反面、输出 PDF 第1页底部中央真有墨点
+  const dupRes = await ev(`(async () => {
+    const rep = document.querySelector('#outHost .report');
+    const tags = [...document.querySelectorAll('#pvMask .pv-page .tag')].map(t => t.textContent);
+    let footerOk = false;
+    try {
+      const a = [...document.querySelectorAll('#outHost a')].find(x => x.download);
+      const buf = await (await fetch(a.href)).arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+      const p = await pdf.getPage(1);
+      const vp = p.getViewport({ scale: 2 });
+      const cv = document.createElement('canvas');
+      cv.width = vp.width; cv.height = vp.height;
+      await p.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise;
+      // 底部 6% 高 × 中央 30% 宽 区域内的深色像素（页码 9pt 灰字）
+      const ctx = cv.getContext('2d');
+      const y0 = Math.floor(vp.height * 0.94), x0 = Math.floor(vp.width * 0.35);
+      const x1 = Math.floor(vp.width * 0.65);
+      const d = ctx.getImageData(x0, y0, x1 - x0, vp.height - y0).data;
+      let dark = 0;
+      for (let k = 0; k < d.length; k += 4) if (d[k] < 180) dark++;
+      footerOk = dark > 20;
+    } catch (e) { footerOk = 'ERR:' + e.message; }
+    return { repHasDup: !!(rep && rep.textContent.includes('相邻两页一正一反')),
+      tagFirst: tags[0] || '', tagLast: tags[tags.length - 1] || '',
+      footerOk };
+  })()`);
+  console.log('页码+双面:', JSON.stringify(dupRes), '（应为 repHasDup=true, tagFirst含正面, tagLast含反面, footerOk=true）');
+
+  // E2E_PRINT_PDF=路径 时，真正走一次浏览器打印渲染，验证 @media print 的产物
+  if (process.env.E2E_PRINT_PDF) {
+    await ev(`[...document.querySelectorAll('#pvMask.open')].forEach(m => m.classList.remove('open')); true`);
+    await sleep(150);
+    const { data } = await cdp.send('Page.printToPDF', {
+      printBackground: false, marginTop: 0, marginBottom: 0, marginLeft: 0, marginRight: 0,
+    });
+    const fs2 = await import('node:fs');
+    fs2.writeFileSync(process.env.E2E_PRINT_PDF, Buffer.from(data, 'base64'));
+    console.log('真实打印渲染:', process.env.E2E_PRINT_PDF, Math.round(data.length / 1024) + 'KB');
+  }
+
   console.log('页面错误:', cdp.logs.length ? cdp.logs : '无');
 
   // 全页截图
